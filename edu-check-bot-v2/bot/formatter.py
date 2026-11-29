@@ -50,6 +50,11 @@ NO_SOURCES_TEXT = "Ma'lumot topilmadi."
 DISCLAIMER = "<i>ℹ️ Bot rasmiy ta'lim manbalari, OAV, Wikipedia va ochiq veb-qidiruvga tayanadi.</i>"
 SOURCE_FINDER_DISCLAIMER = "<i>ℹ️ Bot rasmiy saytlar, OAV va Google qidiruv natijalariga tayanadi.</i>"
 AI_ONLY_NOTE = "<i>ℹ️ Internetdan manba topilmadi, javob AI asosida berildi.</i>"
+_SOURCE_VERDICT_HEADERS: dict[str, str] = {
+    "confirmed": "🟢 <b>TASDIQLANGAN</b>",
+    "refuted": "🔴 <b>RAD ETILDI (SOXTA XABAR)</b>",
+    "unverified": "🟡 <b>TASDIQLANMAGAN</b>",
+}
 SOURCES_HINT = "🔎 Batafsil manbalar uchun pastdagi tugmani bosing."
 
 _REASON_NOTES: dict[UnverifiedReason, str] = {
@@ -331,14 +336,23 @@ def format_source_links(
     if summary is not None and (summary.topic or summary.summary or summary.highlights):
         blocks: list[str] = []
         droppable: list[bool] = []
+        verdict_header = _SOURCE_VERDICT_HEADERS.get(getattr(summary, "verdict", "info"), "")
+        if verdict_header:
+            blocks.append(verdict_header)
+            droppable.append(False)
         if summary.topic:
-            blocks.append(f"📌 <b>Mavzu:</b> {_esc(summary.topic)}")
+            if blocks:
+                blocks.append("")
+                droppable.append(False)
+            topic_label = "<b>Da'vo:</b>" if verdict_header else "📌 <b>Mavzu:</b>"
+            blocks.append(f"{topic_label} {_esc(summary.topic)}")
             droppable.append(False)
         if summary.summary:
             if blocks:
                 blocks.append("")
                 droppable.append(False)
-            blocks.append(f"<b>Qisqa ma'lumot:</b> {_esc(summary.summary)}")
+            summary_label = "<b>Qisqa izoh:</b>" if verdict_header else "<b>Qisqa ma'lumot:</b>"
+            blocks.append(f"{summary_label} {_esc(summary.summary)}")
             droppable.append(False)
         if summary.highlights:
             blocks.append("")

@@ -239,6 +239,7 @@ def test_answer_without_sources_returns_ai_summary_or_none() -> None:
 
 def test_parse_grounding_answer_strips_markdown_and_keeps_up_to_six_bullets() -> None:
     raw = (
+        "HOLAT: MALUMOT\n"
         "**Jizzax viloyatida** jami 5 ta OTM faoliyat yuritadi.\n\n"
         "- **JDPU** — Jizzax davlat pedagogika universiteti\n"
         "- Jizzax politexnika instituti\n"
@@ -247,7 +248,16 @@ def test_parse_grounding_answer_strips_markdown_and_keeps_up_to_six_bullets() ->
         "- Sambhram universiteti\n"
     )
     parsed = _parse_grounding_answer("Jizzax viloyatida nechta universitet bor?", raw)
+    assert parsed.verdict == "info"
     assert "Jizzax viloyatida jami 5 ta OTM" in parsed.summary
+    assert "HOLAT" not in parsed.summary
     assert "**" not in parsed.summary
     assert len(parsed.highlights) == 5
     assert parsed.highlights[0].startswith("JDPU")
+
+    refuted = _parse_grounding_answer(
+        "2027-yilda kontrakt to'lovlari bekor bo'larkan",
+        "HOLAT: RAD_ETILDI\n2026/2027-o'quv yili uchun kontrakt miqdorlari rasman tasdiqlangan, bekor qilinmagan.",
+    )
+    assert refuted.verdict == "refuted"
+    assert "HOLAT" not in refuted.summary

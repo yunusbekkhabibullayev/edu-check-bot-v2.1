@@ -248,3 +248,25 @@ def test_format_source_links_ai_only_when_no_sources() -> None:
     assert "• <b>JDPU:</b> Jizzax davlat pedagogika universiteti" in text
     assert "Internetdan manba topilmadi, javob AI asosida berildi." in text
     assert "🔎 <b>Manbalar:</b>" not in text
+
+
+def test_format_source_links_shows_verdict_badges_with_inline_sources() -> None:
+    refuted = SourceSummary(
+        topic="2027-yilda kontrakt to'lovlari bekor bo'larkan",
+        summary="Bu xabar noto'g'ri: 2026/2027-o'quv yili uchun to'lov-kontrakt miqdorlari rasman tasdiqlangan.",
+        highlights=("Kontrakt bekor qilinmagan",),
+        verdict="refuted",
+    )
+    text = format_source_links([OFFICIAL], summary=refuted)
+    assert text.startswith("🔴 <b>RAD ETILDI (SOXTA XABAR)</b>")
+    assert "<b>Da'vo:</b>" in text
+    assert "<b>Qisqa izoh:</b>" in text
+    assert "🔎 <b>Manbalar:</b>" in text
+    assert 'href="https://gov.uz/oz/uzedu/news/1?a=1&amp;b=2"' in text
+
+    confirmed = SourceSummary(
+        topic="Guliston davlat universitetida yangi yotoqxona ochildi",
+        summary="Rasmiy manbalarda 484 o'rinli yotoqxona ochilgani tasdiqlangan.",
+        verdict="confirmed",
+    )
+    assert format_source_links([OFFICIAL], summary=confirmed).startswith("🟢 <b>TASDIQLANGAN</b>")
