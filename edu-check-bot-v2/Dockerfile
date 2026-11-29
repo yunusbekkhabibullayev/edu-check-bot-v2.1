@@ -18,4 +18,6 @@ RUN mkdir -p /app/data && chown -R appuser:appgroup /app/data
 
 USER appuser
 
+EXPOSE 10000
+
 CMD ["python", "-m", "bot.main"]

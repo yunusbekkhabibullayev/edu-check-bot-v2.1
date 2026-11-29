@@ -263,3 +263,28 @@ def test_expired_sources_button(tmp_path: Path) -> None:
     cb.message = MagicMock(spec=handlers.types.Message)
     asyncio.run(handlers.handle_sources(cb, services))
     cb.answer.assert_awaited_once_with(handlers.SOURCES_EXPIRED_REPLY, show_alert=True)
+
+
+def test_render_health_server_responds_200_and_404() -> None:
+    import httpx
+    from bot.main import _start_health_server
+
+    async def _run() -> None:
+        server = await _start_health_server(0)
+        port = server.sockets[0].getsockname()[1]
+        try:
+            async with httpx.AsyncClient() as client:
+                r_get = await client.get(f"http://127.0.0.1:{port}/health")
+                assert r_get.status_code == 200
+                assert r_get.text.strip() == "ok"
+
+                r_head = await client.head(f"http://127.0.0.1:{port}/health")
+                assert r_head.status_code == 200
+
+                r_404 = await client.get(f"http://127.0.0.1:{port}/nope")
+                assert r_404.status_code == 404
+        finally:
+            server.close()
+            await server.wait_closed()
+
+    asyncio.run(_run())

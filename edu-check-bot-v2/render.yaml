@@ -1,0 +1,25 @@
+services:
+  - type: web
+    name: edu-check-bot
+    runtime: docker
+    dockerfilePath: ./Dockerfile
+    plan: free
+    healthCheckPath: /health
+    envVars:
+      - key: TELEGRAM_BOT_TOKEN
+        sync: false
+      - key: GEMINI_API_KEY
+        sync: false
+      - key: GEMINI_MODEL
+        value: gemini-3.5-flash-lite
+      - key: GEMINI_GROUNDING_MODEL
+        value: gemini-2.5-flash
+      - key: DAILY_LIMIT_PER_USER
+        value: "20"
+      - key: RATE_LIMIT_PER_MINUTE
+        value: "4"
+      - key: CACHE_TTL_HOURS
+        value: "6"
+      - key: LOG_LEVEL
+        value: INFO
+
