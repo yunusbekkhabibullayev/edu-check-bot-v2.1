@@ -1,0 +1,28 @@
+# Evaluation claims dataset for scripts/eval.py (not executed by pytest)
+# Statuses: confirmed | partially_confirmed | refuted | unverified
+
+- claim: "Talaba kontraktni o'z vaqtida to'lamagani uchun o'qishdan chetlashtiriladi"
+  expected_status: confirmed
+  expected_sources: ["lex.uz", "578"]
+
+- claim: "O'zbekistondagi OTM talabalari kontrakt to'lovini 4 qismga bo'lib to'lashi mumkin"
+  expected_status: confirmed
+  expected_sources: ["gov.uz", "kun.uz", "uza.uz"]
+
+- claim: "2026-yildan maktablarda qishki ta'til 28-dekabrdan boshlanadi"
+  expected_status: unverified
+  expected_sources: ["gov.uz", "uzedu"]
+
+- claim: "Talaba kontraktni o'z vaqtida to'lamagani uchun qamaladi"
+  expected_status: unverified
+  expected_sources: []
+
+- claim: "O'zbekistonda talabalar uchun nomdor davlat stipendiyalari tayinlanadi"
+  expected_status: confirmed
+  expected_sources: ["lex.uz", "gov.uz"]
+
+# TODO: Quyidagi 15-25 ta da'voni o'zingiz to'ldiring:
+# - claim: "..."
+#   expected_status: confirmed
+#   expected_sources: ["gov.uz"]
+

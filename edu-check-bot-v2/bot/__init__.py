@@ -1,0 +1,2 @@
+"""edu-check-bot package."""
+
