@@ -4,12 +4,14 @@ from __future__ import annotations
 
 import asyncio
 import logging
+import os
 import re
 from collections.abc import Awaitable, Callable
 from dataclasses import dataclass
 from typing import Any, Literal
 from urllib.parse import urlparse
 
+import httpx
 from ddgs import DDGS
 from pydantic import BaseModel, Field
 
@@ -27,9 +29,10 @@ GroundingFinderFn = Callable[[str], Awaitable["tuple[list[SearchResult], SourceS
 
 DEFAULT_GROUNDING_MODEL = "gemini-2.5-flash"
 
-_SEARCH_BACKENDS: tuple[str, ...] = ("yahoo", "startpage", "brave")
-_SEARCH_TIMEOUT_SECONDS = 12.0
-_DDGS_TIMEOUT_SECONDS = 10
+_SEARCH_BACKENDS: tuple[str, ...] = ("yahoo", "duckduckgo", "startpage", "brave", "wikipedia")
+_SEARCH_TIMEOUT_SECONDS = 8.0
+_DDGS_TIMEOUT_SECONDS = 7
+_SERPER_ENDPOINT = "https://google.serper.dev/search"
 _MIN_RELEVANCE = 0.25
 
 _URL_RE = re.compile(r"(?:https?://\S+|t\.me/\S+)", re.IGNORECASE)
@@ -323,6 +326,36 @@ def _collect_filtered(
             kept.append((score, res))
 
 
+async def _search_serper(query: str, api_key: str, max_results: int = 8) -> list[dict[str, Any]]:
+    """Query real Google Search results via Serper.dev (optional SERPER_API_KEY)."""
+    try:
+        async with httpx.AsyncClient(timeout=8.0) as client:
+            resp = await client.post(
+                _SERPER_ENDPOINT,
+                headers={"X-API-KEY": api_key, "Content-Type": "application/json"},
+                json={"q": query, "gl": "uz", "hl": "uz", "num": max_results},
+            )
+            resp.raise_for_status()
+            data = resp.json()
+    except Exception as exc:
+        logger.warning("Serper search failed (%s)", type(exc).__name__)
+        return []
+
+    rows: list[dict[str, Any]] = []
+    for item in data.get("organic", []) or []:
+        url = (item.get("link") or "").strip()
+        if not url:
+            continue
+        rows.append(
+            {
+                "href": url,
+                "title": (item.get("title") or "").strip(),
+                "body": (item.get("snippet") or "").strip(),
+            }
+        )
+    return rows
+
+
 async def search_google_sources(
     text: str,
     *,
@@ -330,7 +363,7 @@ async def search_google_sources(
     max_per_domain: int = 2,
     search_fn: SearchBackendFn | None = None,
 ) -> list[SearchResult]:
-    """Search Google (with auto fallback) and return relevant website links for `text`."""
+    """Search Google (Serper.dev if configured, else ddgs backends) and return relevant links."""
     queries = build_search_queries(text, max_queries=3)
     if not queries:
         return []
@@ -338,8 +371,13 @@ async def search_google_sources(
     cleaned_lines = clean_announcement_text(text)
     post_keywords = _extract_post_keywords(cleaned_lines or [text], max_words=9)
     fn = search_fn or _sync_search
+    serper_key = "" if search_fn is not None else os.getenv("SERPER_API_KEY", "").strip()
 
     async def _run_one(query: str) -> list[dict[str, Any]]:
+        if serper_key:
+            serper_rows = await _search_serper(query, serper_key, max_results=8)
+            if serper_rows:
+                return serper_rows
         for backend in _SEARCH_BACKENDS:
             try:
                 rows = await asyncio.wait_for(
@@ -492,6 +530,8 @@ async def summarize_sources(
     text: str,
     sources: list[SearchResult],
     llm: JSONModel | None = None,
+    *,
+    fetch_pages: bool = True,
 ) -> SourceSummary:
     """Generate a short topic + summary + bullet highlights from `text` and `sources`."""
     if not sources:
@@ -501,11 +541,28 @@ async def summarize_sources(
     if llm is None:
         return fallback
 
+    page_texts: list[str] = []
+    if fetch_pages:
+        try:
+            from bot.analyzer import gather_pages
+
+            pages = await asyncio.wait_for(
+                gather_pages(sources[:3], max_chars=2500),
+                timeout=7.0,
+            )
+            page_texts = [p.text for p in pages]
+        except Exception as exc:
+            logger.debug("Page fetch for summary skipped (%s)", type(exc).__name__)
+
     source_lines: list[str] = []
     for idx, res in enumerate(sources[:6], start=1):
         label = res.source_name or res.domain
-        snippet = (res.snippet or "").strip()[:350]
-        source_lines.append(f"{idx}. [{label}] {res.title}\n{snippet}".strip())
+        body = (
+            page_texts[idx - 1][:1800]
+            if idx - 1 < len(page_texts) and page_texts[idx - 1].strip()
+            else (res.snippet or "").strip()[:350]
+        )
+        source_lines.append(f"{idx}. [{label}] {res.title}\n{body}".strip())
 
     contents = (
         f"E'lon matni:\n{wrap_user_text(text[:1500])}\n\n"
