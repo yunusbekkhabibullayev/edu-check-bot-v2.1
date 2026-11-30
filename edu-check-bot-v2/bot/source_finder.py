@@ -166,23 +166,41 @@ def _extract_post_keywords(lines: list[str], max_words: int = 9) -> list[str]:
     return extract_keywords(joined, max_words=max_words)
 
 
+def _enrich_education_query(query: str) -> str:
+    """Ensure search query carries Uzbekistan education context when missing."""
+    low = normalize_uz(query).lower()
+    if _is_russian_cyrillic(query):
+        suffix = " образование Узбекистан" if "узбекистан" not in query.lower() else ""
+        return _trim_query(f"{query}{suffix}", 120)
+    additions: list[str] = []
+    if not any(tok in low for tok in ("ta'lim", "talim", "vazirli", "otm", "maktab", "universitet")):
+        additions.append("ta'lim")
+    if "o'zbekiston" not in low and "ozbekiston" not in low and "uzbekistan" not in low:
+        additions.append("O'zbekiston")
+    if not additions:
+        return query
+    return _trim_query(f"{query} {' '.join(additions)}", 120)
+
+
 def build_search_queries(text: str, *, max_queries: int = 3) -> list[str]:
-    """Build 1..max_queries clean search queries from an announcement or message."""
+    """Build 1..max_queries clean education-focused search queries from an announcement."""
     lines = clean_announcement_text(text)
     if not lines:
         fallback = _trim_query(normalize_uz(text), 110)
-        return [fallback] if len(fallback) >= 4 else []
+        return [_enrich_education_query(fallback)] if len(fallback) >= 4 else []
 
     candidates: list[str] = []
     candidates.append(_trim_query(lines[0], 110))
 
     kw_list = _extract_post_keywords(lines, max_words=9)
     if kw_list:
-        candidates.append(_trim_query(" ".join(kw_list), 110))
+        candidates.append(_enrich_education_query(" ".join(kw_list)))
 
     if len(lines) >= 2:
         first_sentence = lines[1].split(". ")[0].strip()
         candidates.append(_trim_query(first_sentence, 110))
+    else:
+        candidates.append(_enrich_education_query(lines[0]))
 
     queries: list[str] = []
     seen: set[str] = set()
@@ -352,7 +370,7 @@ async def search_google_sources(
         third_batch = await _run_one(queries[2])
         _collect_filtered([third_batch], queries, post_keywords, kept, seen_urls)
 
-    kept.sort(key=lambda pair: -(pair[0] + (6 - pair[1].tier) * 0.03))
+    kept.sort(key=lambda pair: -(pair[0] + (6 - pair[1].tier) * 0.05))
 
     out: list[SearchResult] = []
     domain_counts: dict[str, int] = {}
@@ -366,7 +384,7 @@ async def search_google_sources(
     return out
 
 
-SourceVerdict = Literal["confirmed", "refuted", "unverified", "info"]
+SourceVerdict = Literal["confirmed", "refuted", "unverified", "info", "not_education"]
 
 
 @dataclass(frozen=True)
@@ -400,6 +418,9 @@ _VERDICT_NORMALIZE: dict[str, SourceVerdict] = {
     "info": "info",
     "malumot": "info",
     "ma'lumot": "info",
+    "not_education": "not_education",
+    "not education": "not_education",
+    "talim_emas": "not_education",
 }
 
 
@@ -574,15 +595,21 @@ async def answer_without_sources(
 
 
 _GROUNDING_ANSWER_PROMPT = (
-    "Quyidagi savol yoki xabar/da'vo bo'yicha Google Search orqali eng aniq, dolzarb rasmiy faktlarni top "
-    "va o'zbek tilida (lotin alifbosi, oddiy apostrof ') qisqa, aniq javob ber.\n\n"
-    "1-qator (MAJBURIY, aynan shu 4 tadan biri):\n"
-    "- HOLAT: MALUMOT — agar bu oddiy savol bo'lsa (masalan: 'Jizzaxda nechta universitet bor?').\n"
-    "- HOLAT: TASDIQLANGAN — agar xabar/da'vo rasmiy yoki ishonchli manbalarda aniq tasdiqlangan bo'lsa.\n"
-    "- HOLAT: RAD_ETILDI — agar xabar/da'vo rasmiy ma'lumotlarga zid bo'lsa, aksi isbotlansa yoki soxta/yolg'on xabar bo'lsa "
+    "Sen FAQAT O'zbekiston ta'lim sohasiga oid yangilik, xabar va da'volarni tekshiruvchi fact-checking yordamchisan.\n"
+    "Quyidagi so'rov bo'yicha birinchi navbatda O'zbekiston rasmiy ta'lim manbalari (Maktabgacha va maktab ta'limi "
+    "vazirligi gov.uz/oz/uzedu, Oliy ta'lim vazirligi gov.uz/oz/edu, BMBA gov.uz/oz/uzbmb, LexUZ lex.uz, "
+    "universitetlarning rasmiy saytlari va ishonchli OAVning ta'lim bo'limlari) orqali Google Search qilib, "
+    "o'zbek tilida (lotin alifbosi, oddiy apostrof ') qisqa va aniq javob ber.\n\n"
+    "1-qator (MAJBURIY, aynan shu 5 tadan biri):\n"
+    "- HOLAT: NOT_EDUCATION — agar so'rov ta'lim sohasiga (maktab, bog'cha, OTM, talaba, o'qituvchi, imtihon, "
+    "grant, kontrakt, stipendiya, darslik, ta'til, ta'lim qarorlari) aloqador bo'lmasa (masalan, ob-havo, transport, "
+    "sport, do'kon, oddiy tarix/geografiya).\n"
+    "- HOLAT: MALUMOT — agar bu ta'lim sohasiga oid oddiy savol bo'lsa (masalan: 'Jizzaxda nechta universitet bor?').\n"
+    "- HOLAT: TASDIQLANGAN — agar ta'limga oid xabar/da'vo rasmiy yoki ishonchli manbalarda aniq tasdiqlangan bo'lsa.\n"
+    "- HOLAT: RAD_ETILDI — agar ta'limga oid xabar/da'vo rasmiy ma'lumotlarga zid bo'lsa, aksi isbotlansa yoki soxta/yolg'on xabar bo'lsa "
     "(masalan, '2027-yilda kontrakt bekor bo'larkan' deyilsa, rasmiy manbalarda esa 2026/2027 kontrakt miqdorlari tasdiqlangan bo'lsa).\n"
-    "- HOLAT: TASDIQLANMAGAN — agar bu da'vo/mish-mish bo'lsa, lekin ishonchli manbalarda na tasdiqlovchi, na rad etuvchi aniq dalil topilmasa.\n\n"
-    "Keyingi qatorlar:\n"
+    "- HOLAT: TASDIQLANMAGAN — agar bu ta'limga oid da'vo/mish-mish bo'lsa, lekin ishonchli manbalarda na tasdiqlovchi, na rad etuvchi aniq dalil topilmasa.\n\n"
+    "Keyingi qatorlar (HOLAT: NOT_EDUCATION bo'lsa bo'sh qoldir):\n"
     "- 1-3 jumlada to'g'ridan-to'g'ri aniq izoh (agar RAD_ETILDI bo'lsa, nega yolg'on/soxta ekanini rasmiy fakt bilan aniq yoz).\n"
     "- Muhim faktlar yoki ro'yxat bo'lsa, har birini '- ' bilan boshlanadigan qisqa bandlar (ko'pi bilan 6 ta) ko'rinishida yoz.\n"
     "- Javob ichiga URL/havola yozma.\n\n"
@@ -727,7 +754,10 @@ async def search_with_gemini_grounding(
         if len(sources) >= max_sources:
             break
 
+    sources.sort(key=lambda r: r.tier)
     summary = _parse_grounding_answer(text, raw_text)
+    if summary.verdict == "not_education":
+        return [], summary
     if not sources and not summary.summary:
         return None
     return sources, summary

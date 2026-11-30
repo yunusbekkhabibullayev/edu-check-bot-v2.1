@@ -261,3 +261,8 @@ def test_parse_grounding_answer_strips_markdown_and_keeps_up_to_six_bullets() ->
     )
     assert refuted.verdict == "refuted"
     assert "HOLAT" not in refuted.summary
+
+
+def test_build_search_queries_enriches_with_education_context() -> None:
+    queries = build_search_queries("Kontraktni 4 qismga bo'lib to'lash mumkinmi?", max_queries=3)
+    assert any("O'zbekiston" in q and "ta'lim" in q for q in queries)
