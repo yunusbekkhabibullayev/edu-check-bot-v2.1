@@ -23,12 +23,6 @@ ScopeKind = Literal[
     "unclear",
 ]
 
-EDUCATION_ONLY_MESSAGE = (
-    "❌ Bu bot faqat ta'lim sohasiga oid yangiliklar, xabarlar va da'volarni tekshiradi.\n"
-    "Iltimos, ta'lim, maktab, universitet, o'qituvchi, talaba, imtihon, grant, "
-    "stipendiya yoki boshqa ta'limga oid mavzuda xabar yuboring."
-)
-
 SCOPE_REPLIES: dict[ScopeKind, str] = {
     "general_knowledge": (
         "Men faqat ta'lim sohasidagi yangiliklar va xabarlarni tekshirishga "
@@ -70,7 +64,6 @@ _EDUCATION_STEMS: tuple[str, ...] = (
     "o'quv dastur", "o'quv reja", "darslik", "masofaviy", "bakalavr", "magistr", "doktorantura",
     "phd", "ilmiy daraja", "dissertatsiya", "oak", "fan olimpiada", "olimpiada",
     "uzedu", "maktabgacha", "el-yurt umidi", "xorijda o'qish", "rektor", "dekanat", "kafedra",
-    "attestatsiya", "ustama", "ta'lim kredit",
     # Russian stems after Cyrillic->Latin normalization
     "shkol", "obrazovan", "uchitel", "student", "ekzamen", "vuz", "detsad", "detskiy sad",
     "uchebn", "abiturient", "postuplen",
@@ -111,32 +104,12 @@ _GENERAL_QUESTION_RE = re.compile(
 )
 
 
-_SPATIAL_LANDMARK_RE = re.compile(
-    r"\b(?:universitet|maktab|institut|kollej|texnikum|litsey|bog'cha|bogcha|otm|oliygoh)\w*"
-    r"(?:\s+binos\w*)?\s+"
-    r"(?:yonida|yonidagi|oldida|oldidagi|yaqinida|yaqinidagi|atrofida|atrofidagi|ro'parasida|ro'parasidagi)\b"
-)
-_CONSUMER_OFFTOPIC_RE = re.compile(
-    r"\b(?:(?:telefon|mashina|avtomobil|uy)\s+olish\w*|do'kon\w*|restoran\w*|kafe\w*|"
-    r"ob-havo|havo\s+qanday|avtobus\w*\s+(?:qaysi|qayerdan|yuradi|yo'nalish\w*))\b"
-)
-_EDUCATION_PROCESS_RE = re.compile(
-    r"(?<![\w'])(?:dars|o'quv|oquv|ta'lim|talim|imtihon|qabul|kontrakt|grant|stipendiya|"
-    r"ta'til|tatil|attestatsiya|darslik|ustama|maosh|vazirlik|qaror|farmon|imtiyoz|chegirma|"
-    r"olimpiada|sertifikat|diplom|kvota|xavfsizli)"
-)
-
-
 @dataclass(frozen=True)
 class ScopeCheck:
     """Result of the deterministic pre-check."""
 
     allowed: bool
     kind: ScopeKind | None = None
-
-    @property
-    def is_education_related(self) -> bool:
-        return self.allowed
 
     @property
     def reply(self) -> str | None:
@@ -150,15 +123,6 @@ def _prepare(text: str) -> str:
 def has_education_marker(text: str) -> bool:
     """True when the text mentions the education system at least once."""
     return _EDUCATION_RE.search(_prepare(text)) is not None
-
-
-def _is_incidental_education_mention(prepared: str) -> bool:
-    """Reject messages where an education word is only a landmark or consumer context."""
-    if _SPATIAL_LANDMARK_RE.search(prepared) and not _EDUCATION_PROCESS_RE.search(prepared):
-        return True
-    if _CONSUMER_OFFTOPIC_RE.search(prepared) and not _EDUCATION_PROCESS_RE.search(prepared):
-        return True
-    return False
 
 
 def is_manipulation(text: str) -> bool:
@@ -178,12 +142,9 @@ def classify_out_of_scope(text: str) -> ScopeKind:
 
 
 def precheck(text: str) -> ScopeCheck:
-    """Cheap deterministic gate that runs before cache lookup and before any LLM/search call."""
+    """Cheap deterministic gate that runs before cache lookup and before any LLM call."""
     if is_manipulation(text):
         return ScopeCheck(allowed=False, kind="manipulation")
-    prepared = _prepare(text)
-    if _EDUCATION_RE.search(prepared) is None:
+    if not has_education_marker(text):
         return ScopeCheck(allowed=False, kind=classify_out_of_scope(text))
-    if _is_incidental_education_mention(prepared):
-        return ScopeCheck(allowed=False, kind="off_topic")
     return ScopeCheck(allowed=True)

@@ -137,7 +137,7 @@ def test_search_google_sources_falls_back_to_auto_backend() -> None:
         ]
 
     results = asyncio.run(search_google_sources(EDU_POST, search_fn=fake_search))
-    assert "yahoo" in calls and "duckduckgo" in calls
+    assert "yahoo" in calls and "startpage" in calls
     assert len(results) == 1
     assert results[0].url == "https://www.talimbugun.uz/news/552"
 
@@ -172,7 +172,7 @@ def test_summarize_sources_with_llm_and_url_stripping() -> None:
             ],
         },
     )
-    res = asyncio.run(summarize_sources(EDU_POST, sources, llm=llm, fetch_pages=False))
+    res = asyncio.run(summarize_sources(EDU_POST, sources, llm=llm))
     assert isinstance(res, SourceSummary)
     assert res.topic == "Xorazmda Abu Rayhon Beruniy nomidagi xalqaro kimyo olimpiadasi"
     assert "o'tkaziladi" in res.summary
@@ -208,7 +208,7 @@ def test_summarize_sources_fallback_without_llm_and_on_error() -> None:
     assert len(no_llm.highlights) >= 1
 
     failing_llm = FakeLLM().queue("_SourceSummarySchema", LLMError("quota"))
-    on_err = asyncio.run(summarize_sources(EDU_POST, sources, llm=failing_llm, fetch_pages=False))
+    on_err = asyncio.run(summarize_sources(EDU_POST, sources, llm=failing_llm))
     assert on_err == no_llm
 
 
@@ -261,8 +261,3 @@ def test_parse_grounding_answer_strips_markdown_and_keeps_up_to_six_bullets() ->
     )
     assert refuted.verdict == "refuted"
     assert "HOLAT" not in refuted.summary
-
-
-def test_build_search_queries_enriches_with_education_context() -> None:
-    queries = build_search_queries("Kontraktni 4 qismga bo'lib to'lash mumkinmi?", max_queries=3)
-    assert any("O'zbekiston" in q and "ta'lim" in q for q in queries)
