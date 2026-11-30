@@ -10,6 +10,7 @@ from dataclasses import dataclass
 from typing import Any, Literal
 from urllib.parse import urlparse
 
+import httpx
 from ddgs import DDGS
 from pydantic import BaseModel, Field
 
@@ -26,6 +27,8 @@ SourceFinderFn = Callable[[str], Awaitable[list[SearchResult]]]
 GroundingFinderFn = Callable[[str], Awaitable["tuple[list[SearchResult], SourceSummary] | None"]]
 
 DEFAULT_GROUNDING_MODEL = "gemini-2.5-flash"
+DEFAULT_GROQ_GROUNDING_MODEL = "openai/gpt-oss-120b"
+_GROQ_CHAT_ENDPOINT = "https://api.groq.com/openai/v1/chat/completions"
 
 _SEARCH_BACKENDS: tuple[str, ...] = ("yahoo", "startpage", "brave")
 _SEARCH_TIMEOUT_SECONDS = 12.0
@@ -594,7 +597,8 @@ _HOLAT_RE = re.compile(r"^\s*HOLAT\s*:\s*([A-Za-z_'\-]+)\s*$", re.IGNORECASE)
 
 
 def _strip_markdown(text: str) -> str:
-    cleaned = re.sub(r"\*\*(.+?)\*\*", r"\1", text or "")
+    cleaned = re.sub(r"【[^】]*】", "", text or "")
+    cleaned = re.sub(r"\*\*(.+?)\*\*", r"\1", cleaned)
     cleaned = re.sub(r"__(.+?)__", r"\1", cleaned)
     cleaned = re.sub(r"`([^`]+)`", r"\1", cleaned)
     return cleaned
@@ -731,4 +735,127 @@ async def search_with_gemini_grounding(
     if not sources and not summary.summary:
         return None
     return sources, summary
+
+
+def _extract_groq_sources(
+    executed_tools: list[dict[str, Any]],
+    *,
+    max_sources: int = 6,
+    max_per_domain: int = 2,
+) -> list[SearchResult]:
+    """Extract and classify real web URLs from Groq browser_search executed_tools."""
+    sources: list[SearchResult] = []
+    seen_urls: set[str] = set()
+    domain_counts: dict[str, int] = {}
+
+    for tool in executed_tools or []:
+        sr = tool.get("search_results") or {}
+        items = sr.get("results") or []
+        for item in items:
+            url = (item.get("url") or "").strip()
+            if not url:
+                continue
+            host = (urlparse(url).hostname or "").lower()
+            if not host or host == "exa.ai" or host.endswith(".exa.ai"):
+                continue
+            title = (item.get("title") or "").strip()
+            # Clean Groq browser.open titles like "jdpu.uz - viewing lines [0 - 262] of 262"
+            if " - viewing lines [" in title:
+                title = title.split(" - viewing lines [", 1)[0].strip()
+            if is_social_media(url) or is_commercial_or_marketplace(url, title=title):
+                continue
+            if "/api/" in (urlparse(url).path or "").lower():
+                continue
+            source = match_allowed_source(url) or classify_open_source(url)
+            if source is None:
+                continue
+            url_key = _normalize_url_key(url)
+            if url_key in seen_urls:
+                continue
+            if domain_counts.get(source.domain, 0) >= max_per_domain:
+                continue
+            seen_urls.add(url_key)
+            domain_counts[source.domain] = domain_counts.get(source.domain, 0) + 1
+            sources.append(
+                SearchResult(
+                    title=title or source.domain,
+                    url=url,
+                    snippet="",
+                    domain=source.domain,
+                    group=source.group,
+                    source_name=source.name,
+                    tier=source.tier,
+                    backend="groq_search",
+                )
+            )
+            if len(sources) >= max_sources * 2:
+                break
+
+    sources.sort(key=lambda r: r.tier)
+    return sources[:max_sources]
+
+
+async def search_with_groq_grounding(
+    text: str,
+    *,
+    api_key: str,
+    model: str = DEFAULT_GROQ_GROUNDING_MODEL,
+    timeout_seconds: float = 30.0,
+    max_sources: int = 6,
+    max_per_domain: int = 2,
+    http_client: httpx.AsyncClient | None = None,
+) -> tuple[list[SearchResult], SourceSummary] | None:
+    """Groq built-in browser_search grounding fallback: returns (sources, summary) or None."""
+    if not api_key or not (text or "").strip():
+        return None
+
+    models_to_try = [model] + [
+        m for m in ("openai/gpt-oss-120b", "openai/gpt-oss-20b") if m != model
+    ]
+    prompt = _GROUNDING_ANSWER_PROMPT.format(user_text=wrap_user_text(text[:1500]))
+    headers = {
+        "Authorization": f"Bearer {api_key}",
+        "Content-Type": "application/json",
+    }
+
+    own_client = http_client is None
+    client = http_client or httpx.AsyncClient(timeout=timeout_seconds)
+    try:
+        for model_name in models_to_try:
+            payload = {
+                "model": model_name,
+                "temperature": 0.0,
+                "tools": [{"type": "browser_search"}],
+                "messages": [{"role": "user", "content": prompt}],
+            }
+            try:
+                resp = await asyncio.wait_for(
+                    client.post(_GROQ_CHAT_ENDPOINT, headers=headers, json=payload),
+                    timeout=timeout_seconds,
+                )
+                resp.raise_for_status()
+                data = resp.json()
+            except Exception as exc:
+                logger.warning(
+                    "Groq grounding search failed (%s, model=%s)",
+                    type(exc).__name__,
+                    model_name,
+                )
+                continue
+
+            msg = (data.get("choices") or [{}])[0].get("message") or {}
+            raw_text = (msg.get("content") or "").strip()
+            sources = _extract_groq_sources(
+                msg.get("executed_tools") or [],
+                max_sources=max_sources,
+                max_per_domain=max_per_domain,
+            )
+            summary = _parse_grounding_answer(text, raw_text)
+            if sources or summary.summary:
+                return sources, summary
+    finally:
+        if own_client:
+            await client.aclose()
+
+    return None
 

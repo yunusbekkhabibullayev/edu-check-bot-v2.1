@@ -17,7 +17,21 @@ from bot.source_finder import (
     SourceFinderFn,
     search_google_sources,
     search_with_gemini_grounding,
+    search_with_groq_grounding,
 )
+
+
+def _chain_grounding_finders(finders: list[GroundingFinderFn]) -> GroundingFinderFn:
+    """Try grounding backends in order (Gemini first, then Groq fallback)."""
+
+    async def _run(text: str):
+        for finder in finders:
+            result = await finder(text)
+            if result is not None and (result[0] or result[1].summary):
+                return result
+        return None
+
+    return _run
 
 
 @dataclass
@@ -33,10 +47,10 @@ class Services:
 
 
 def build_services(settings: Settings) -> Services:
-    """Create the database, limiters, source finder, grounding finder, and optional Gemini client."""
+    """Create the database, limiters, source finder, grounding chain (Gemini->Groq), and LLM."""
     llm: JSONModel | None = None
     checker: FactChecker | None = None
-    grounding_finder: GroundingFinderFn | None = None
+    grounding_chain: list[GroundingFinderFn] = []
     if settings.gemini_api_key:
         from bot.llm import GeminiJSON
 
@@ -47,12 +61,29 @@ def build_services(settings: Settings) -> Services:
         )
         checker = FactChecker(llm, max_claims=settings.max_claims)
         grounding_model = os.getenv("GEMINI_GROUNDING_MODEL", "").strip() or DEFAULT_GROUNDING_MODEL
-        grounding_finder = partial(
-            search_with_gemini_grounding,
-            api_key=settings.gemini_api_key,
-            model=grounding_model,
-            timeout_seconds=float(settings.gemini_timeout_seconds),
+        grounding_chain.append(
+            partial(
+                search_with_gemini_grounding,
+                api_key=settings.gemini_api_key,
+                model=grounding_model,
+                timeout_seconds=float(settings.gemini_timeout_seconds),
+            )
         )
+    if settings.groq_api_key:
+        grounding_chain.append(
+            partial(
+                search_with_groq_grounding,
+                api_key=settings.groq_api_key,
+                model=settings.groq_model,
+                timeout_seconds=max(30.0, float(settings.gemini_timeout_seconds)),
+            )
+        )
+
+    grounding_finder: GroundingFinderFn | None = (
+        _chain_grounding_finders(grounding_chain)
+        if len(grounding_chain) > 1
+        else (grounding_chain[0] if grounding_chain else None)
+    )
     return Services(
         settings=settings,
         db=Database(settings.db_path),

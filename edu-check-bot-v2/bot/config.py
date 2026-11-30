@@ -11,6 +11,7 @@ from dotenv import load_dotenv
 SourceGroup = Literal["official", "media", "aggregator", "encyclopedia", "web"]
 
 DEFAULT_GEMINI_MODEL = "gemini-3.5-flash-lite"
+DEFAULT_GROQ_MODEL = "openai/gpt-oss-120b"
 DEFAULT_GEMINI_TIMEOUT_SECONDS = 25
 DEFAULT_MAX_LISTING_PAGES = 4
 DEFAULT_LISTING_CACHE_MINUTES = 10
@@ -207,6 +208,8 @@ class Settings:
     telegram_bot_token: str
     gemini_api_key: str = ""
     gemini_model: str = DEFAULT_GEMINI_MODEL
+    groq_api_key: str = ""
+    groq_model: str = DEFAULT_GROQ_MODEL
     max_results_per_query: int = 8
     daily_limit_per_user: int = 20
     daily_llm_limit_per_user: int = 60
@@ -239,6 +242,9 @@ class Settings:
             telegram_bot_token=_require_env("TELEGRAM_BOT_TOKEN"),
             gemini_api_key=os.getenv("GEMINI_API_KEY", "").strip(),
             gemini_model=os.getenv("GEMINI_MODEL", "").strip() or DEFAULT_GEMINI_MODEL,
+            groq_api_key=os.getenv("GROQ_API_KEY", "").strip()
+            or os.getenv("GROK_API_KEY", "").strip(),
+            groq_model=os.getenv("GROQ_MODEL", "").strip() or DEFAULT_GROQ_MODEL,
             max_results_per_query=_parse_positive_int("MAX_RESULTS_PER_QUERY", 8),
             daily_limit_per_user=_parse_positive_int("DAILY_LIMIT_PER_USER", 20),
             daily_llm_limit_per_user=_parse_positive_int("DAILY_LLM_LIMIT_PER_USER", 60),

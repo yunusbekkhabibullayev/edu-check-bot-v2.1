@@ -8,11 +8,13 @@ from bot.llm import LLMError
 from bot.search import SearchResult
 from bot.source_finder import (
     SourceSummary,
+    _extract_groq_sources,
     _parse_grounding_answer,
     answer_without_sources,
     build_search_queries,
     clean_announcement_text,
     search_google_sources,
+    search_with_groq_grounding,
     summarize_sources,
 )
 from tests.conftest import FakeLLM
@@ -261,3 +263,85 @@ def test_parse_grounding_answer_strips_markdown_and_keeps_up_to_six_bullets() ->
     )
     assert refuted.verdict == "refuted"
     assert "HOLAT" not in refuted.summary
+
+
+def test_extract_groq_sources_skips_exa_social_and_cleans_titles() -> None:
+    executed = [
+        {
+            "name": "browser.search",
+            "search_results": {
+                "results": [
+                    {"title": "Exa internal", "url": "https://exa.ai/search?q=x"},
+                    {"title": "Instagram", "url": "https://www.instagram.com/p/123"},
+                    {"title": "Sambhram Home", "url": "https://sambhram.uz/uz/Universitet-haqida/"},
+                    {"title": "Oliygoh", "url": "https://oliygoh.uz/oliygohlar/sambhram-universiteti"},
+                ]
+            },
+        },
+        {
+            "name": "browser.open",
+            "search_results": {
+                "results": [
+                    {
+                        "title": "gov.uz - viewing lines [0 - 100] of 100",
+                        "url": "https://gov.uz/oz/edu/news/view/1",
+                    }
+                ]
+            },
+        },
+    ]
+    sources = _extract_groq_sources(executed)
+    urls = [s.url for s in sources]
+    assert sources[0].domain == "gov.uz"
+    assert sources[0].title == "gov.uz"
+    assert "https://sambhram.uz/uz/Universitet-haqida/" in urls
+    assert all("exa.ai" not in u and "instagram.com" not in u for u in urls)
+
+
+def test_search_with_groq_grounding_parses_verdict_citations_and_urls() -> None:
+    import httpx
+
+    def handler(request: httpx.Request) -> httpx.Response:
+        return httpx.Response(
+            200,
+            json={
+                "choices": [
+                    {
+                        "message": {
+                            "content": (
+                                "HOLAT: MALUMOT\n"
+                                "Sambhram universiteti Jizzax shahrida joylashgan nodavlat OTMdir【0†L1】.\n"
+                                "- Litsenziya: №0039 (2021-yil 16-noyabr)【0†L2】\n"
+                            ),
+                            "executed_tools": [
+                                {
+                                    "name": "browser.search",
+                                    "search_results": {
+                                        "results": [
+                                            {
+                                                "title": "Sambhram University",
+                                                "url": "https://sambhram.uz/uz/Universitet-haqida/",
+                                            }
+                                        ]
+                                    },
+                                }
+                            ],
+                        }
+                    }
+                ]
+            },
+            request=request,
+        )
+
+    client = httpx.AsyncClient(transport=httpx.MockTransport(handler))
+    res = asyncio.run(
+        search_with_groq_grounding("Sambhram University", api_key="gsk_test", http_client=client)
+    )
+    assert res is not None
+    sources, summary = res
+    assert len(sources) == 1
+    assert sources[0].url == "https://sambhram.uz/uz/Universitet-haqida/"
+    assert summary.verdict == "info"
+    assert "【" not in summary.summary
+    assert "Jizzax" in summary.summary
+    assert summary.highlights == ("Litsenziya: №0039 (2021-yil 16-noyabr)",)
