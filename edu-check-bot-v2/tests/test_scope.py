@@ -76,3 +76,50 @@ def test_education_financial_claims_are_accepted() -> None:
     assert precheck("Ta'lim grantlari uchun davlat byudjetidan mablag' ajratildi").allowed
     assert not precheck("Bugun dollar kursi 13 000 so'm bo'ldi").allowed
     assert precheck("Bugun tibbiyot yangiliklari").kind == "off_topic"
+
+
+@pytest.mark.parametrize(
+    "text",
+    [
+        "Maktablarda qishki ta'til qachon boshlanadi?",
+        "Universitetlarda kontraktni 4 qismga bo'lib to'lash mumkinmi?",
+        "O'qituvchilarga yangi ustama beriladimi?",
+        "Abituriyentlar uchun imtihon sanalari e'lon qilindimi?",
+        "Talabalarga stipendiya miqdori oshiriladimi?",
+        "Maktab o'quvchilari uchun yangi darsliklar tasdiqlandimi?",
+        "Universitetlarda grant o'rinlari ko'paytirildimi?",
+        "Universitetga kirish uchun nechta ball kerak?",
+        "Kelasi o'quv yilida maktablarda darslar qachon boshlanadi?",
+        "Universitetlarda avtobus uchun chegirma beriladimi?",
+    ],
+)
+def test_spec_should_accept_education_queries(text: str) -> None:
+    res = precheck(text)
+    assert res.allowed and res.is_education_related
+
+
+@pytest.mark.parametrize(
+    "text",
+    [
+        "Bugun ob-havo qanday?",
+        "Dollar kursi qancha?",
+        "Toshkentda avtobuslar qayerdan yuradi?",
+        "Bugungi futbol natijalari qanday?",
+        "Telefon olish uchun qaysi model yaxshi?",
+        "Alisher Navoiy qachon tug'ilgan?",
+        "Restoranlar qaysi vaqtda ochiladi?",
+        "Bitcoin narxi qancha?",
+        "Bugun Toshkentda qanday yangiliklar bor?",
+        "Bugun futbol bo'yicha yangi qaror chiqibdi, rostmi?",
+        "Toshkentda avtobus yo'nalishi o'zgardimi?",
+        "Bugun universitet yonida havo qanday?",
+        "Universitet oldida qaysi avtobus yuradi?",
+        "Universitet yonida avtobus yo'nalishi o'zgardimi?",
+        "Maktab binosining yonidagi do'kon qachongacha ochiq?",
+        "Maktab yonidagi yo'l yopiladimi?",
+        "O'qituvchi uchun telefon olishga kredit beriladimi?",
+    ],
+)
+def test_spec_should_reject_non_education_and_edge_cases(text: str) -> None:
+    res = precheck(text)
+    assert not res.allowed and not res.is_education_related

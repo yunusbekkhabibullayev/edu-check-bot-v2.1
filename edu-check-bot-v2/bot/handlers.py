@@ -16,6 +16,7 @@ from aiogram.filters import Command, CommandStart
 
 from bot.formatter import format_source_links
 from bot.keyboards import AGAIN_DATA, again_keyboard, parse_sources_callback
+from bot.scope import EDUCATION_ONLY_MESSAGE, precheck
 from bot.services import Services
 from bot.source_finder import answer_without_sources, summarize_sources
 
@@ -29,17 +30,22 @@ MIN_TEXT_LENGTH = 10
 MAX_TEXT_LENGTH = 4000
 
 START_TEXT = (
-    "Assalomu alaykum!\n\n"
-    "Telegram kanallardagi e'lon yoki yangilikni menga yuboring (yoki forward qiling) — "
-    "men Google orqali shu mavzuda yozilgan maqola va saytlarni topib, qisqa ma'lumot va manba havolalarini beraman."
+    "Assalomu alaykum! Men umumiy savol-javob boti emasman.\n\n"
+    "Men <b>faqat O'zbekiston ta'lim sohasiga oid</b> yangilik, xabar va da'volarni rasmiy ta'lim manbalari "
+    "va ishonchli OAV asosida tekshiraman: maktab, bog'cha, universitet, institut, kollej, texnikum, "
+    "imtihon, qabul, grant, stipendiya, kontrakt, o'qituvchilar, darsliklar, ta'til va ta'lim qarorlari.\n\n"
+    "Tekshirmoqchi bo'lgan ta'limga oid xabar yoki da'voni yuboring."
 )
 HELP_TEXT = (
     "<b>Qanday ishlataman?</b>\n"
-    "Istalgan e'lon yoki xabar matnini yuboring (rasmli/videoli postni forward qilsangiz ham bo'ladi).\n\n"
-    "Bot Google orqali shu mavzuga oid maqola va rasmiy saytlarni qidiradi, qisqa ma'lumot tayyorlaydi "
-    "hamda topilgan havolalarni manba sifatida yuboradi. Agar mos maqola topilmasa, «Ma'lumot topilmadi.» deb javob beradi."
+    "Faqat ta'lim sohasiga oid xabar, e'lon yoki da'voni yuboring (rasmli/videoli postni forward qilsangiz ham bo'ladi).\n\n"
+    "<b>Natijalar:</b>\n"
+    "🟢 Tasdiqlangan — rasmiy ta'lim manbalari tasdiqlaydi\n"
+    "🔴 Rad etildi — rasmiy ma'lumotlarga zid yoki soxta xabar\n"
+    "🟡 Tasdiqlanmagan — yetarli dalil topilmadi\n\n"
+    "Ta'limga aloqasi bo'lmagan boshqa mavzulardagi savollarga javob bermayman."
 )
-ASK_TEXT = "Manba qidirish uchun e'lon yoki xabar matnini yuboring."
+ASK_TEXT = "Tekshirish uchun ta'lim sohasiga oid xabar yoki da'voni yuboring."
 UNEXPECTED_ERROR_REPLY = "Kutilmagan xatolik yuz berdi. Keyinroq qayta urinib ko'ring."
 DAILY_LIMIT_REPLY = "Bugungi qidiruvlar limiti tugadi. Ertaga qayta urinib ko'ring."
 RATE_LIMIT_REPLY = "Juda tez yozyapsiz. Bir daqiqadan so'ng qayta urinib ko'ring."
@@ -130,6 +136,18 @@ async def process_text(message: types.Message, text: str, services: Services) ->
         return
     if len(text) > MAX_TEXT_LENGTH:
         await message.answer(TOO_LONG_REPLY)
+        return
+
+    # Education-only scope gate: runs BEFORE cache, search, Gemini/Groq grounding, and LLM.
+    scope = precheck(text)
+    if not scope.is_education_related:
+        logger.info("rejected by precheck user=%s kind=%s", _uid(user_id), scope.kind)
+        reply = (
+            EDUCATION_ONLY_MESSAGE
+            if scope.kind in {"off_topic", "finance"}
+            else (scope.reply or EDUCATION_ONLY_MESSAGE)
+        )
+        await message.answer(reply)
         return
 
     cached = await services.db.get_cached_check(

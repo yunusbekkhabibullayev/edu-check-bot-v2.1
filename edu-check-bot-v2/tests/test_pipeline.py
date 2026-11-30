@@ -11,6 +11,7 @@ import bot.handlers as handlers
 from bot.config import Settings
 from bot.db import Database
 from bot.ratelimit import SlidingWindowLimiter
+from bot.scope import EDUCATION_ONLY_MESSAGE, SCOPE_REPLIES
 from bot.search import SearchResult
 from bot.services import Services
 from bot.source_finder import SourceSummary
@@ -136,7 +137,7 @@ def test_announcement_uses_llm_summary_when_available(tmp_path: Path) -> None:
 
 def test_no_sources_found_replies_malumot_topilmadi_and_is_not_cached(tmp_path: Path) -> None:
     services = _services(tmp_path, [])
-    msg = _message("Mutlaqo topilmaydigan e'lon matni haqida xabar.")
+    msg = _message("Maktablarda mutlaqo topilmaydigan e'lon matni haqida xabar.")
     _send(msg, services)
 
     text, markup = _final(msg)
@@ -185,29 +186,35 @@ def test_grounding_finder_is_primary_and_falls_back_when_none(tmp_path: Path) ->
     fallback_services = _services(
         tmp_path, [MEDIA], grounding_finder=AsyncMock(return_value=None)
     )
-    msg2 = _message("Boshqa e'lon haqida ma'lumot qidirish kerak")
+    msg2 = _message("Maktablarda yangi darsliklar haqida ma'lumot qidirish kerak")
     _send(msg2, fallback_services)
     text2, _ = _final(msg2)
     assert "https://infoedu.uz/abico-2026-xalqaro-kimyo-olimpiadasi-xorazm" in text2
     fallback_services.finder_mock.assert_awaited_once()
 
 
-def test_non_education_post_is_also_searched_directly(tmp_path: Path) -> None:
-    item = SearchResult(
-        "Dollar kursi e'loni",
-        "https://kun.uz/news/2026/11/29/dollar",
-        "Dollar kursi oshdi.",
-        "kun.uz",
-        "media",
-        source_name="Kun.uz",
-    )
-    services = _services(tmp_path, [item])
-    msg = _message("Bugun Markaziy bank dollarning rasmiy kursini e'lon qildi.")
-    _send(msg, services)
+def test_non_education_messages_rejected_without_calling_search_or_llm(tmp_path: Path) -> None:
+    grounding = AsyncMock(return_value=([OFFICIAL], SourceSummary("t", "s")))
+    llm = FakeLLM()
+    services = _services(tmp_path, [OFFICIAL], grounding_finder=grounding, llm=llm)
 
-    text, _ = _final(msg)
-    assert "https://kun.uz/news/2026/11/29/dollar" in text
-    services.finder_mock.assert_awaited_once()
+    for text in (
+        "Bugun dollar kursi qancha?",
+        "Toshkentda avtobuslar qayerdan yuradi?",
+        "Universitet yonida avtobus yo'nalishi o'zgardimi?",
+        "Bugun universitet yonida havo qanday?",
+    ):
+        msg = _message(text)
+        _send(msg, services)
+        msg.answer.assert_awaited_once_with(EDUCATION_ONLY_MESSAGE)
+
+    navoiy = _message("Alisher Navoiy qachon tug'ilgan?", user_id=2001)
+    _send(navoiy, services)
+    navoiy.answer.assert_awaited_once_with(SCOPE_REPLIES["general_knowledge"])
+
+    grounding.assert_not_awaited()
+    services.finder_mock.assert_not_awaited()
+    assert llm.calls == []
 
 
 def test_caption_searched_and_media_group_captionless_ignored(tmp_path: Path) -> None:
@@ -232,11 +239,11 @@ def test_daily_limit_rate_limit_busy_short_and_error(tmp_path: Path) -> None:
     services = _services(tmp_path, [OFFICIAL], daily_limit_per_user=1, rate_limit_per_minute=2)
     _send(_message(POST), services)
 
-    limited = _message("Boshqa bir xabar matni tekshirish uchun")
+    limited = _message("Maktablarda boshqa bir xabar matni tekshirish uchun")
     _send(limited, services)
     limited.answer.assert_awaited_once_with(handlers.DAILY_LIMIT_REPLY)
 
-    rate_limited = _message("Uchinchi xabar matni tekshirish uchun")
+    rate_limited = _message("Maktablarda uchinchi xabar matni tekshirish uchun")
     _send(rate_limited, services)
     rate_limited.answer.assert_awaited_once_with(handlers.RATE_LIMIT_REPLY)
 
@@ -245,12 +252,12 @@ def test_daily_limit_rate_limit_busy_short_and_error(tmp_path: Path) -> None:
     short_msg.answer.assert_awaited_once_with(handlers.TOO_SHORT_REPLY)
 
     services.busy.try_acquire(3003)
-    busy_msg = _message("Band holatni tekshirish uchun noyob matn yuborilmoqda", user_id=3003)
+    busy_msg = _message("Maktabda band holatni tekshirish uchun noyob matn", user_id=3003)
     _send(busy_msg, services)
     busy_msg.answer.assert_awaited_once_with(handlers.IN_PROGRESS_REPLY)
 
     failing_services = _services(tmp_path, source_finder=AsyncMock(side_effect=RuntimeError("boom")))
-    err_msg = _message("Xatolikni tekshirish uchun boshqa noyob matn yuborildi", user_id=4004)
+    err_msg = _message("Universitetda xatolikni tekshirish uchun noyob matn", user_id=4004)
     _send(err_msg, failing_services)
     assert _final(err_msg)[0] == handlers.UNEXPECTED_ERROR_REPLY
 
